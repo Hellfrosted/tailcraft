@@ -1,0 +1,68 @@
+plugins { id 'net.neoforged.moddev' }
+
+version = project.mod_version
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+def runDir = rootProject.layout.projectDirectory.dir('run')
+layout.buildDirectory.set(runDir.dir('gradle-build/mod'))
+
+sourceSets.main.resources.srcDir(runDir.dir('native-resources'))
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+    withSourcesJar()
+}
+
+neoForge {
+    version = project.neoforge_version
+    runs {
+        client {
+            client()
+            gameDirectory = runDir.dir('client').asFile
+            ['DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR'].each { name ->
+                def value = System.getenv(name)
+                if (value != null && !value.isBlank()) environment name, value
+            }
+        }
+        server {
+            server()
+            gameDirectory = runDir.dir('server').asFile
+        }
+    }
+    mods {
+        tailcraft { sourceSet sourceSets.main }
+    }
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+    testRuntimeOnly 'com.google.code.gson:gson:2.10.1'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/neoforge.mods.toml') { expand 'version': project.version }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+tasks.named('jar') {
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
+        rename { 'LICENSE-tailcraft.txt' }
+    }
+}
+
+test { useJUnitPlatform() }
+tasks.named('sourcesJar') { exclude 'assets/tailcraft/native/**', 'META-INF/TAILCRAFT-NOTICES.txt' }

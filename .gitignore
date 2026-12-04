@@ -1,0 +1,11 @@
+/run/
+.gradle/
+build/
+**/.eclipse/
+**/config/tailcraft/server.key
+mod/run/
+mod/run-*/
+helper/tailcraft-helper
+helper/tailcraft-helper.exe
+helper/bin/
+tailcatmcdemo.mp4

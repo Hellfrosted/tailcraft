@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[3,)"
+license="BSD-3-Clause"
+
+[[mods]]
+modId="tailcraft"
+version="${version}"
+displayName="Tailcraft"
+authors="RefinedChicken; Tailscale contributors"
+description='''Play Minecraft with friends without port forwarding. Uses Tailcat for direct NAT traversal and DERP relays.'''
+
+[[mixins]]
+config="tailcraft.mixins.json"
+
+[[dependencies.tailcraft]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.266,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.tailcraft]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="BOTH"
