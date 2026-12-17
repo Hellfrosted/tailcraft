@@ -30,6 +30,7 @@ public final class ClientTunnels {
     private static final long IDLE_NANOS = TimeUnit.SECONDS.toNanos(60);
 
     private final Map<String, Tunnel> tunnels = new HashMap<>();
+    private volatile boolean active;
 
     private ClientTunnels() {}
 
@@ -52,6 +53,7 @@ public final class ClientTunnels {
                 }
                 tunnels.put(address, tunnel);
             }
+            active = true;
             tunnel.lastUsed = System.nanoTime();
             cached = tunnel.loopback;
         }
@@ -67,6 +69,7 @@ public final class ClientTunnels {
         } catch (Exception e) {
             synchronized (this) {
                 if (tunnels.get(address) == tunnel) tunnels.remove(address);
+                active = !tunnels.isEmpty();
             }
             tunnel.process.closeAsync();
             reportFailure(rootMessage(e));
@@ -75,8 +78,16 @@ public final class ClientTunnels {
     }
 
     /** Closes tunnels that are idle and not carrying the current game connection. */
-    public synchronized void tick(Minecraft client) {
-        if (tunnels.isEmpty()) return;
+    public void tick(Minecraft client) {
+        if (!active) return;
+        tickActive(client);
+    }
+
+    private synchronized void tickActive(Minecraft client) {
+        if (tunnels.isEmpty()) {
+            active = false;
+            return;
+        }
         int activePort = activeLoopbackPort(client);
         long now = System.nanoTime();
         for (Iterator<Tunnel> it = tunnels.values().iterator(); it.hasNext(); ) {
@@ -87,11 +98,13 @@ public final class ClientTunnels {
                 it.remove();
             }
         }
+        active = !tunnels.isEmpty();
     }
 
     public synchronized void close() {
         tunnels.values().forEach(tunnel -> tunnel.process.closeAsync());
         tunnels.clear();
+        active = false;
     }
 
     private static int activeLoopbackPort(Minecraft client) {

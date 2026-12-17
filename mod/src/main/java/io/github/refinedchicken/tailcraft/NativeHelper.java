@@ -17,8 +17,11 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class NativeHelper {
+    private static final ConcurrentHashMap<Path, VerifiedFile> VERIFIED = new ConcurrentHashMap<>();
+
     private NativeHelper() {}
 
     public static Path extract() throws IOException {
@@ -48,7 +51,13 @@ public final class NativeHelper {
         Path lockPath = dir.resolve("extract.lock");
         try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
              FileLock ignored = channel.lock()) {
-            if (Files.isRegularFile(destination) && sha256(destination).equalsIgnoreCase(expected)) return destination;
+            if (Files.isRegularFile(destination)) {
+                if (alreadyVerified(destination, expected)) return destination;
+                if (sha256(destination).equalsIgnoreCase(expected)) {
+                    rememberVerified(destination, expected);
+                    return destination;
+                }
+            }
             Path temporary = Files.createTempFile(dir, "tailcraft-helper-", ".tmp");
             try {
                 try (InputStream in = NativeHelper.class.getResourceAsStream(resource)) {
@@ -68,12 +77,26 @@ public final class NativeHelper {
                 } catch (AtomicMoveNotSupportedException e) {
                     Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
                 }
+                rememberVerified(destination, expected);
                 return destination;
             } finally {
                 Files.deleteIfExists(temporary);
             }
         }
     }
+
+    private static boolean alreadyVerified(Path path, String expected) throws IOException {
+        VerifiedFile verified = VERIFIED.get(path);
+        if (verified == null || !verified.sha256().equalsIgnoreCase(expected)) return false;
+        return Files.size(path) == verified.size()
+                && Files.getLastModifiedTime(path).toMillis() == verified.modifiedMillis();
+    }
+
+    private static void rememberVerified(Path path, String expected) throws IOException {
+        VERIFIED.put(path, new VerifiedFile(expected, Files.size(path), Files.getLastModifiedTime(path).toMillis()));
+    }
+
+    private record VerifiedFile(String sha256, long size, long modifiedMillis) {}
 
     static JsonObject checksums() throws IOException {
         try (InputStream in = NativeHelper.class.getResourceAsStream("/assets/tailcraft/native/checksums.json")) {

@@ -27,7 +27,7 @@ public final class LanHost {
 
     /** Set by the Open to LAN screen's toggle; consumed by the next successful openToLan. */
     private boolean shareOnOpen;
-    private Session session;
+    private volatile Session session;
 
     private LanHost() {}
 
@@ -62,7 +62,12 @@ public final class LanHost {
         });
     }
 
-    public synchronized void tick(Minecraft client) {
+    public void tick(Minecraft client) {
+        if (session == null) return;
+        tickSession(client);
+    }
+
+    private synchronized void tickSession(Minecraft client) {
         if (session == null) return;
         IntegratedServer server = client.getSingleplayerServer();
         if (!session.process.isAlive() || server != session.server || !server.isRunning()) stop();
