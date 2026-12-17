@@ -85,11 +85,34 @@ public final class HelperProcess implements AutoCloseable {
 
     @Override
     public void close() {
+        close(false);
+    }
+
+    /** Closes stdin and lets the helper exit in the background, without blocking the caller. */
+    public void closeAsync() {
+        close(true);
+    }
+
+    private void close(boolean async) {
         if (!closing.compareAndSet(false, true)) {
             return;
         }
         try {
             process.getOutputStream().close();
+        } catch (IOException e) {
+            process.destroyForcibly();
+            LOG.warn("Could not close helper stdin", e);
+            return;
+        }
+        if (async) {
+            Thread.ofVirtual().name("tailcraft-helper-close").start(this::awaitExit);
+        } else {
+            awaitExit();
+        }
+    }
+
+    private void awaitExit() {
+        try {
             if (!process.waitFor(3, TimeUnit.SECONDS)) {
                 process.destroy();
                 if (!process.waitFor(2, TimeUnit.SECONDS)) {
@@ -99,9 +122,6 @@ public final class HelperProcess implements AutoCloseable {
         } catch (InterruptedException e) {
             process.destroyForcibly();
             Thread.currentThread().interrupt();
-        } catch (IOException e) {
-            process.destroyForcibly();
-            LOG.warn("Could not close helper stdin", e);
         }
     }
 }

@@ -3,10 +3,13 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
@@ -111,5 +114,66 @@ func TestRejectsIncompleteKey(t *testing.T) {
 	writeKey(t, path, -1)
 	if _, err := LoadOrCreate(context.Background(), path, testDERPMap()); err == nil {
 		t.Fatal("loaded a key without a pinned region")
+	}
+}
+
+func TestDERPMapCacheRoundTrip(t *testing.T) {
+	cache := DERPMapCache{Dir: t.TempDir()}
+	url := "https://example.invalid/derpmap.json"
+	if err := cache.Put(url, []byte(`{"Regions":{}}`), `"v1"`); err != nil {
+		t.Fatal(err)
+	}
+	data, etag, storedAt, ok := cache.Get(url)
+	if !ok || string(data) != `{"Regions":{}}` || etag != `"v1"` {
+		t.Fatalf("Get = %q, %q, ok=%v", data, etag, ok)
+	}
+	if time.Since(storedAt) > time.Minute {
+		t.Fatalf("storedAt = %v, want recent", storedAt)
+	}
+	if err := cache.Put(url, []byte(`{"Regions":{}}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, etag, _, ok := cache.Get(url); !ok || etag != "" {
+		t.Fatalf("after clearing etag: ok=%v etag=%q", ok, etag)
+	}
+}
+
+func TestDERPMapCacheSkipsNetworkFetchWhileFresh(t *testing.T) {
+	var requests int
+	dm := testDERPMap()
+	body, err := json.Marshal(dm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Etag", `"v1"`)
+		w.Write(body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	expand := func() *tailcfg.DERPRegion {
+		ci := tailcat.ConnInfo{RegionID: 7}
+		err := ci.Expand(context.Background(), tailcat.DERPMapURL(srv.URL), DERPMapCache{Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ci.Region) != 1 {
+			t.Fatalf("regions = %v, want 1", ci.Region)
+		}
+		return ci.Region[0]
+	}
+	if reg := expand(); reg.RegionID != 7 {
+		t.Fatalf("region = %v, want 7", reg.RegionID)
+	}
+	if requests != 1 {
+		t.Fatalf("requests after first expand = %d, want 1", requests)
+	}
+	if reg := expand(); reg.RegionID != 7 {
+		t.Fatalf("region = %v, want 7", reg.RegionID)
+	}
+	if requests != 1 {
+		t.Fatalf("requests after cached expand = %d, want 1", requests)
 	}
 }

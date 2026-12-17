@@ -72,7 +72,7 @@ public final class LanHost {
         if (session == null) return;
         Session stopped = session;
         session = null;
-        stopped.process.close();
+        stopped.process.closeAsync();
     }
 
     private void onEvent(Minecraft client, HelperEvent event) {

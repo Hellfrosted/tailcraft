@@ -90,12 +90,13 @@ func runHost(ctx context.Context, out *eventWriter, args []string) (string, erro
 		return "usage", err
 	}
 
+	cache := identity.DERPMapCache{}
 	var id *identity.Identity
 	var err error
 	if *keyFile != "" {
-		id, err = identity.LoadOrCreate(ctx, *keyFile)
+		id, err = identity.LoadOrCreate(ctx, *keyFile, cache)
 	} else {
-		id, err = identity.Ephemeral(ctx)
+		id, err = identity.Ephemeral(ctx, cache)
 	}
 	if err != nil {
 		return "derp_unreachable", err
@@ -152,7 +153,11 @@ func runJoin(ctx context.Context, out *eventWriter, args []string) (string, erro
 	if _, err := tailcat.ParseAddr(tailcat.Addr(*address)); err != nil {
 		return "invalid_address", fmt.Errorf("invalid Tailcraft address: %w", err)
 	}
-	client := &tailcat.Client{Server: tailcat.Addr(*address), Logf: log.Printf}
+	client := &tailcat.Client{
+		Server:       tailcat.Addr(*address),
+		Logf:         log.Printf,
+		DERPMapCache: identity.DERPMapCache{},
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		client.Close()

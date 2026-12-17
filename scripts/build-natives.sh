@@ -47,6 +47,15 @@ if ! command -v go >/dev/null 2>&1 || [[ $(go env GOVERSION) != "$GO_VERSION" ]]
 fi
 [[ $("$GO" env GOVERSION) == "$GO_VERSION" ]] || { echo "Go version mismatch: want $GO_VERSION" >&2; exit 1; }
 
+# tailcat ships the build tags that omit every Tailscale feature it does not
+# need. Tailcraft only uses host/join, so also drop SSH (and its c2n/dbus
+# dependencies), which no helper path reaches. Read tailcat's list from the
+# resolved module so it stays aligned across tailcat upgrades.
+TAILCAT_DIR=$(cd "$ROOT/helper" && "$GO" list -m -f '{{.Dir}}' github.com/tailscale/tailcat)
+[[ -f "$TAILCAT_DIR/build-tags.txt" ]] || { echo "tailcat build-tags.txt missing" >&2; exit 1; }
+TAGS="$(cat "$TAILCAT_DIR/build-tags.txt"),ts_omit_ssh,ts_omit_c2n,ts_omit_dbus"
+LDFLAGS='-s -w -buildid='
+
 targets=(windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64)
 for target in "${targets[@]}"; do
   os=${target%/*}
@@ -55,7 +64,7 @@ for target in "${targets[@]}"; do
   name=tailcraft-helper
   [[ "$os" == windows ]] && name=tailcraft-helper.exe
   mkdir -p "$OUT/$dir" "$RES/$dir"
-  (cd "$ROOT/helper" && GOOS="$os" GOARCH="$arch" "$GO" build -buildvcs=false -tags=ts_omit_ssh -trimpath -ldflags='-s -w' -o "$OUT/$dir/$name" ./cmd/tailcraft-helper)
+  (cd "$ROOT/helper" && GOOS="$os" GOARCH="$arch" "$GO" build -buildvcs=false -tags="$TAGS" -trimpath -ldflags="$LDFLAGS" -o "$OUT/$dir/$name" ./cmd/tailcraft-helper)
   cp "$OUT/$dir/$name" "$RES/$dir/$name"
 done
 
@@ -80,7 +89,7 @@ mkdir -p "$BUILD_ROOT/native-resources/META-INF"
 {
   for target in "${targets[@]}"; do
     (cd "$ROOT/helper" && GOOS="${target%/*}" GOARCH="${target#*/}" "$GO" list \
-      -deps -tags=ts_omit_ssh -f '{{ $pkg := .Dir }}{{with .Module}}{{if not .Main}}{{.Dir}}{{"\t"}}{{$pkg}}{{end}}{{end}}' ./cmd/tailcraft-helper)
+      -deps -tags="$TAGS" -f '{{ $pkg := .Dir }}{{with .Module}}{{if not .Main}}{{.Dir}}{{"\t"}}{{$pkg}}{{end}}{{end}}' ./cmd/tailcraft-helper)
   done
 } | awk 'NF' | sort -u | (
   printf '%s\n' "$GOROOT/LICENSE" "$GOROOT/PATENTS"

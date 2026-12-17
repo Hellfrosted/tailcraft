@@ -1,4 +1,7 @@
 /run/
+/runs/
+/.mmt/
+/.runs/
 .gradle/
 build/
 **/.eclipse/

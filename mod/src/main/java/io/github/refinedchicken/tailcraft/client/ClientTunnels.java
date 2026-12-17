@@ -39,10 +39,11 @@ public final class ClientTunnels {
      */
     public Optional<InetSocketAddress> resolve(String address) {
         Tunnel tunnel;
+        InetSocketAddress cached;
         synchronized (this) {
             tunnel = tunnels.get(address);
             if (tunnel == null || !tunnel.process.isAlive()) {
-                if (tunnel != null) tunnel.process.close();
+                if (tunnel != null) tunnel.process.closeAsync();
                 try {
                     tunnel = new Tunnel(HelperProcess.start(List.of("join", "--address", address), event -> {}));
                 } catch (Exception e) {
@@ -52,18 +53,22 @@ public final class ClientTunnels {
                 tunnels.put(address, tunnel);
             }
             tunnel.lastUsed = System.nanoTime();
+            cached = tunnel.loopback;
         }
+        if (cached != null) return Optional.of(cached);
         try {
             HelperEvent ready = tunnel.process.ready(STARTUP_TIMEOUT).get();
             String local = ready.address();
             int port = Integer.parseInt(local.substring(local.lastIndexOf(':') + 1));
+            InetSocketAddress loopback = new InetSocketAddress("127.0.0.1", port);
             tunnel.port = port;
-            return Optional.of(new InetSocketAddress("127.0.0.1", port));
+            tunnel.loopback = loopback;
+            return Optional.of(loopback);
         } catch (Exception e) {
             synchronized (this) {
                 if (tunnels.get(address) == tunnel) tunnels.remove(address);
             }
-            tunnel.process.close();
+            tunnel.process.closeAsync();
             reportFailure(rootMessage(e));
             return Optional.empty();
         }
@@ -71,20 +76,21 @@ public final class ClientTunnels {
 
     /** Closes tunnels that are idle and not carrying the current game connection. */
     public synchronized void tick(Minecraft client) {
+        if (tunnels.isEmpty()) return;
         int activePort = activeLoopbackPort(client);
         long now = System.nanoTime();
         for (Iterator<Tunnel> it = tunnels.values().iterator(); it.hasNext(); ) {
             Tunnel tunnel = it.next();
             if (tunnel.port != 0 && tunnel.port == activePort) tunnel.lastUsed = now;
             if (now - tunnel.lastUsed > IDLE_NANOS || !tunnel.process.isAlive()) {
-                tunnel.process.close();
+                tunnel.process.closeAsync();
                 it.remove();
             }
         }
     }
 
     public synchronized void close() {
-        tunnels.values().forEach(tunnel -> tunnel.process.close());
+        tunnels.values().forEach(tunnel -> tunnel.process.closeAsync());
         tunnels.clear();
     }
 
@@ -115,6 +121,7 @@ public final class ClientTunnels {
         final HelperProcess process;
         volatile long lastUsed = System.nanoTime();
         volatile int port;
+        volatile InetSocketAddress loopback;
 
         Tunnel(HelperProcess process) {
             this.process = process;
