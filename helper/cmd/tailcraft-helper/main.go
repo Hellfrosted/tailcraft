@@ -89,10 +89,13 @@ func runHost(ctx context.Context, out *eventWriter, args []string) (string, erro
 	if err := validateTarget(*target); err != nil {
 		return "usage", err
 	}
+	targetUDP, err := net.ResolveUDPAddr("udp", *target)
+	if err != nil {
+		return "usage", fmt.Errorf("resolve --target UDP: %w", err)
+	}
 
 	cache := identity.DERPMapCache{}
 	var id *identity.Identity
-	var err error
 	if *keyFile != "" {
 		id, err = identity.LoadOrCreate(ctx, *keyFile, cache)
 	} else {
@@ -108,6 +111,7 @@ func runHost(ctx context.Context, out *eventWriter, args []string) (string, erro
 		Logf:           log.Printf,
 		Region:         id.Region,
 		ServedTCPPorts: []filter.PortRange{{First: virtualPort, Last: virtualPort}},
+		ServedUDPPorts: []filter.PortRange{{First: virtualPort, Last: virtualPort}},
 	}
 	defer server.Close()
 
@@ -131,6 +135,28 @@ func runHost(ctx context.Context, out *eventWriter, args []string) (string, erro
 				return
 			}
 			tailcat.ProxyConns(tunnel, backend)
+		}
+	}
+	udpSem := make(chan struct{}, maxConnections)
+	server.OnUDP = func(port uint16) func(tailcat.ConnPacketConn) {
+		if port != virtualPort {
+			return nil
+		}
+		return func(flow tailcat.ConnPacketConn) {
+			select {
+			case udpSem <- struct{}{}:
+				defer func() { <-udpSem }()
+			default:
+				flow.Close()
+				return
+			}
+			backend, err := net.DialUDP("udp", nil, targetUDP)
+			if err != nil {
+				log.Printf("dial Minecraft backend UDP: %v", err)
+				flow.Close()
+				return
+			}
+			proxyUDPFlow(flow, backend)
 		}
 	}
 	if err := server.StartContext(ctx); err != nil {
@@ -158,27 +184,44 @@ func runJoin(ctx context.Context, out *eventWriter, args []string) (string, erro
 		Logf:         log.Printf,
 		DERPMapCache: identity.DERPMapCache{},
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, udpListener, err := listenLoopbackPair()
 	if err != nil {
 		client.Close()
-		return "helper_failed", fmt.Errorf("listen on loopback: %w", err)
+		return "helper_failed", fmt.Errorf("listen on loopback TCP/UDP: %w", err)
 	}
 	if err := out.send(event{Type: "ready", Mode: "join", Address: listener.Addr().String()}); err != nil {
 		listener.Close()
+		udpListener.Close()
 		client.Close()
 		return "helper_failed", err
 	}
+
+	udpProxy := newLocalUDPProxy(udpListener, func(dialCtx context.Context) (tailcat.ConnPacketConn, error) {
+		return client.DialUDPPort(dialCtx, virtualPort)
+	}, maxConnections)
+	udpDone := make(chan struct{})
+	go func() {
+		defer close(udpDone)
+		if err := udpProxy.serve(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("local UDP listener stopped: %v", err)
+		}
+	}()
 
 	sem := make(chan struct{}, maxConnections)
 	var wg sync.WaitGroup
 	go func() {
 		<-ctx.Done()
 		listener.Close()
+		udpListener.Close()
 		client.Close()
+		udpProxy.Close()
 	}()
 	defer func() {
 		listener.Close()
+		udpListener.Close()
 		client.Close()
+		udpProxy.Close()
+		<-udpDone
 		wg.Wait()
 	}()
 	for {
